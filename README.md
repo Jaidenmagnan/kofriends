@@ -10,19 +10,9 @@ Open KOReader's top **Tools** menu and choose **Friends**. Signed-in readers go 
 
 ## Prepare test accounts
 
-The project owner provisions accounts. In your dedicated Supabase test project:
+Open **Friends** and enter an email and password. The plugin signs in or creates an account for a new email. New profiles start as **Reader**. To choose another name, open the gear menu and select **Change username**.
 
-1. In **Authentication → Sign In / Providers**, turn off **Allow new users to sign up**. Keep the Email provider enabled.
-2. In **Authentication → Users**, use **Add user → Create new user** to create two email/password users. Enable **Auto Confirm User** for these test accounts.
-3. Run the following in the **SQL Editor** to generate two one-time enrollment codes. Each code expires after 24 hours. Share each code privately with its intended recipient.
-
-   ```sql
-   insert into kofriends.enrollment (code)
-   values (gen_random_uuid()), (gen_random_uuid())
-   returning code;
-   ```
-
-4. Sign in on two separate emulator profiles with the two test users. On each account's first sign-in, enter a username and its enrollment code. Reopen **Friends** to retry enrollment if you dismiss the form. The same account uses the same email and password on other devices and only enrolls once.
+In your dedicated Supabase test project, keep **Allow new users to sign up** enabled. To sign in immediately after signup, turn off **Confirm Email** in **Authentication → Sign In / Providers → Email**. With confirmation enabled, confirm the email before signing in.
 
 On Linux, launch separate desktop profiles by setting a different `XDG_CONFIG_HOME` for each KOReader AppImage process. For example, use `XDG_CONFIG_HOME="$PWD/emulator-a" ./koreader.AppImage` and repeat with `emulator-b`. Each profile loads plugins from its own `koreader/plugins` directory under that config path.
 
@@ -36,6 +26,6 @@ On Linux, launch separate desktop profiles by setting a different `XDG_CONFIG_HO
 
 ## Deploy the database to another Supabase project
 
-Enable the Data API for `public`, apply [the migration](supabase/migrations/20261210000000_kofriends.sql) as the database owner, and set the URL and publishable key in `kofriends.koplugin/kofriends_api.lua`. Keep database credentials and secret API keys server-side. The database functions are exposed to authenticated users and the tables live in a private schema.
+Enable the Data API for `public`, apply the [migrations](supabase/migrations) in filename order as the database owner, and set the URL and publishable key in `kofriends.koplugin/kofriends_api.lua`. Keep database credentials and secret API keys server-side. The database functions are exposed to authenticated users and the tables live in a private schema.
 
 Run [the database checks](supabase/tests/reading_status.sql) as the database owner after migrating. The test fixtures are rolled back.

@@ -17,7 +17,7 @@ Use Supabase Free for managed email/password authentication and Postgres on the 
 
 ### Accounts and friends
 
-The project owner provisions email/password accounts in Supabase Auth. Readers sign in on each device and redeem an administrator-issued, single-use enrollment code when setting their first username. Supabase manages password hashing, authentication rate limits, and refresh tokens. The plugin stores device session tokens locally and uses local-scope sign-out. Password recovery and email verification are outside the first release.
+Readers enter email and password on each device. If Supabase rejects the credentials as invalid, the plugin attempts self-service signup. Supabase prevents duplicate accounts for an existing email and manages password hashing, authentication rate limits, and refresh tokens. On the first authenticated profile request, Postgres creates a profile with the default username Reader. The plugin stores device session tokens locally and uses local-scope sign-out. Password recovery is deferred. Immediate access after signup uses the Supabase Email provider with Confirm Email disabled.
 
 Key friendships, settings, and reading status to a stable account ID. The username is editable and can be shared by multiple accounts. A separate single-use friendship code identifies the inviter. Each feed read checks current friendships and resolves the current username. Email stays in Supabase Auth.
 

@@ -95,16 +95,37 @@ function Friends:loadProfile()
 end
 
 function Friends:signIn()
-    form("Sign in to Friends", {
+    form("Sign in or create an account", {
         { hint = "Email" },
         { hint = "Password", text_type = "password" },
     }, function(email, password)
-        local tokens, status = API.request("/auth/v1/token?grant_type=password", {
-            email = email:match("^%s*(.-)%s*$"),
-            password = password,
-        })
+        local credentials = { email = email:match("^%s*(.-)%s*$"), password = password }
+        if credentials.email == "" or password == "" then
+            notify("Enter your email and password.")
+            return
+        end
+        local tokens, status, code = API.request("/auth/v1/token?grant_type=password", credentials)
+        if not tokens and code == "invalid_credentials" then
+            tokens, status, code = API.request("/auth/v1/signup", credentials)
+            if type(tokens) == "table" and not tokens.access_token then
+                if tokens.identities and #tokens.identities == 0 then
+                    notify("Sign-in failed. Check your email and password.")
+                else
+                    notify("Confirm your email, then return to Friends and sign in.")
+                end
+                return
+            end
+        end
         if not tokens then
-            notify(status == 400 and "Sign-in failed. Check your email and password." or UNAVAILABLE)
+            if code == "email_not_confirmed" then
+                notify("Confirm your email, then return to Friends and sign in.")
+            elseif code == "weak_password" then
+                notify("Choose a stronger password for your account.")
+            elseif status == 400 or status == 422 then
+                notify("Check your email and password.")
+            else
+                notify(UNAVAILABLE)
+            end
             return
         end
         self.profile = nil
@@ -128,16 +149,10 @@ end
 function Friends:editUsername(onSaved)
     local profile = self:loadProfile()
     if not profile then notify(UNAVAILABLE); return end
-    local fields = {{ hint = "Username", text = profile.username }}
-    if not profile.username then fields[2] = { hint = "Enrollment code" } end
-    form("Friends username", fields, function(username, code)
-        local value, status = self:rpc("profile", {
-            p_username = username,
-            p_enrollment = code and code:match("^%s*(.-)%s*$"),
-        })
+    form("Friends username", {{ hint = "Username", text = profile.username }}, function(username)
+        local value, status = self:rpc("profile", { p_username = username })
         if not value then
-            notify((status == 400 or status == 403)
-                and "Enter a valid username and enrollment code." or UNAVAILABLE)
+            notify(status == 400 and "Enter a valid username." or UNAVAILABLE)
             return
         end
         self.profile = value
@@ -149,12 +164,8 @@ end
 
 function Friends:open()
     if not self.session then self:signIn(); return end
-    local profile = self:loadProfile()
-    if profile and not profile.username then
-        self:editUsername(function() self:showFeed() end)
-    else
-        self:showFeed()
-    end
+    self:loadProfile()
+    self:showFeed()
 end
 
 function Friends:showFeed(menu)

@@ -18,7 +18,11 @@ The plugin SHALL provide a Friends menu in KOReader on supported Kindle and Kobo
 - **THEN** the other account's reading status is absent
 
 ### Requirement: One account across devices
-A reader SHALL be able to sign in on Kindle and Kobo with the same administrator-provisioned email and password. On first sign-in, the reader SHALL redeem an enrollment invitation and choose an initial username. Eligible updates from either device SHALL update one shared status under the same friend entry.
+A reader SHALL be able to create an account from Friends by entering a new email and password, then sign in on Kindle and Kobo with those credentials. Eligible updates from either device SHALL update one shared status under the same friend entry.
+
+#### Scenario: Open Friends with a new account
+- **WHEN** a reader enters a new email and valid password on a deployment with email confirmation disabled
+- **THEN** the account is created and Friends opens with the default username Reader
 
 #### Scenario: Switch e-readers
 - **WHEN** a reader signs into a second device with the same credentials and reports fresh eligible progress from it

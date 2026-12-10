@@ -70,7 +70,10 @@ function API.request(path, payload, token)
     socketutil:reset_timeout()
     if not ok or not result then return nil, 0 end
     status = tonumber(status) or 0
-    if status < 200 or status >= 300 then return nil, status end
+    if status < 200 or status >= 300 then
+        local decoded, error_body = pcall(JSON.decode, table.concat(response))
+        return nil, status, decoded and type(error_body) == "table" and (error_body.error_code or error_body.code) or nil
+    end
     if #response == 0 then return true, status end
     local decoded, value = pcall(JSON.decode, table.concat(response))
     if decoded then return value, status end
