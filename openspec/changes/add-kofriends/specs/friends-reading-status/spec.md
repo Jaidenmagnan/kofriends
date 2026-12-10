@@ -11,7 +11,7 @@ The plugin SHALL provide a Friends menu in KOReader on supported Kindle and Kobo
 
 #### Scenario: View a friend who is sharing
 - **WHEN** a reader opens or refreshes Friends and an accepted friend has a shared status
-- **THEN** the menu shows that friend's username, current shared title, and reading percentage from 0 to 100
+- **THEN** the menu shows the signed-in reader first, followed by friends with their usernames, shared titles, reading percentages from 0 to 100, and cover thumbnails when available
 
 #### Scenario: Connection is pending or removed
 - **WHEN** a reader refreshes Friends after an invitation is sent but before it is accepted, or after either party removes the friendship
@@ -41,7 +41,7 @@ A signed-in reader SHALL be able to change the username shown to friends. Userna
 - **THEN** the Kindle session ends and their signed-in Kobo session remains usable
 
 ### Requirement: Per-book privacy and account-wide pause
-Sharing SHALL require explicit permission for each book. Readers SHALL be able to make a book private and pause all sharing for their account. Private book titles and progress SHALL stay on-device. Friends SHALL see the same absence of status for private activity and for an account with no shared status.
+Sharing SHALL require explicit permission for each book. Readers SHALL be able to make a book private and pause all sharing for their account. Private book titles, progress, and covers SHALL stay on-device. Friends SHALL see the same absence of status for private activity and for an account with no shared status.
 
 #### Scenario: Open a private book
 - **WHEN** a connected reader opens a book without sharing permission

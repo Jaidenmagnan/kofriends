@@ -1,4 +1,6 @@
 local API = require("kofriends_api")
+local Cover = require("kofriends_cover")
+local Screen = require("device").screen
 local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
 local InfoMessage = require("ui/widget/infomessage")
@@ -170,15 +172,33 @@ end
 
 function Friends:showFeed(menu)
     self:flushPrivacy()
-    local rows = self:rpc("feed")
+    local rows = self:rpc("feed_with_covers")
     local items = {}
+    local height = math.floor(math.min(Screen:scaleBySize(72), Screen:getHeight() / 10))
+    local width = math.floor(height * Cover.width / Cover.height)
     for _, row in ipairs(rows or {}) do
-        local status = type(row.title) == "string"
-            and string.format("%s (%d%%)", row.title, row.progress) or "No shared status"
-        items[#items + 1] = { text = row.username .. " · " .. status, friend = row }
+        local cover = row.cover
+        local title = row.title
+        local progress = row.progress
+        if row.is_self and self.ui.document then
+            local local_title, local_progress = self:readingStatus()
+            if local_title then
+                title, progress = local_title, local_progress
+                cover = self:currentCover()
+            end
+        end
+        local status = type(title) == "string"
+            and string.format("%s (%d%%)", title, progress) or "No shared status"
+        local name = row.username .. (row.is_self and " (you)" or "")
+        items[#items + 1] = {
+            text = status .. "\n" .. name,
+            state = Cover.widget(cover, width, height),
+            friend = not row.is_self and row or nil,
+            select_enabled = not row.is_self,
+        }
     end
-    if #items == 0 then
-        items[1] = {
+    if not rows or #items <= 1 then
+        items[#items + 1] = {
             text = rows and "No friends yet. Open Settings to add a friend." or UNAVAILABLE,
             select_enabled = false,
         }
@@ -190,7 +210,10 @@ function Friends:showFeed(menu)
     menu = Menu:new{
         title = "Friends",
         item_table = items,
-        items_max_lines = 2,
+        items_per_page = 6,
+        multilines_forced = true,
+        state_w = width + Screen:scaleBySize(12),
+        is_popout = false,
         title_bar_left_icon = "appbar.settings",
         onLeftButtonTap = function() self:showSettings(menu) end,
     }
@@ -276,6 +299,24 @@ function Friends:setSharing(shared)
     notify("This book can now be shared with your friends.")
 end
 
+function Friends:readingStatus()
+    local reader = self.ui.document.info.has_pages and self.ui.paging or self.ui.rolling
+    local progress = reader and reader:getLastPercent()
+    local props = self.ui.doc_props
+    local title = props and (props.title or props.display_title)
+    if type(progress) ~= "number" or progress ~= progress
+        or type(title) ~= "string" or title == "" then return end
+    return title, math.max(0, math.min(100, math.floor(progress * 100 + 0.5)))
+end
+
+function Friends:currentCover()
+    if self.cover == nil then
+        local ok, cover = pcall(Cover.encode, self.ui.document)
+        self.cover = ok and cover or false
+    end
+    return self.cover or nil
+end
+
 function Friends:publish()
     if not self.session or not self.ui.document or not NetworkMgr:isConnected() then return end
     if not self:flushPrivacy() then return end
@@ -285,16 +326,14 @@ function Friends:publish()
     if type(preference) ~= "table" or preference.paused then return end
     local args = { p_revision = preference.revision }
     if preference.shared then
-        local reader = self.ui.document.info.has_pages and self.ui.paging or self.ui.rolling
-        local progress = reader and reader:getLastPercent()
-        local props = self.ui.doc_props
-        local title = props and (props.title or props.display_title)
-        if type(progress) ~= "number" or type(title) ~= "string" or title == "" then return end
+        local title, progress = self:readingStatus()
+        if not title then return end
         args.p_book = book
         args.p_title = title
-        args.p_progress = math.max(0, math.min(100, math.floor(progress * 100 + 0.5)))
+        args.p_progress = progress
+        args.p_cover = self:currentCover()
     end
-    self:rpc("publish", args)
+    self:rpc("publish_cover", args)
 end
 
 function Friends:onReaderReady()
@@ -317,6 +356,7 @@ end
 function Friends:onCloseDocument()
     self:publish()
     self.book = nil
+    self.cover = nil
 end
 
 function Friends:showSettings(feed)
@@ -359,7 +399,7 @@ function Friends:showSettings(feed)
             self:signIn()
         end }
     end
-    settings = Menu:new{ title = "Friends settings", item_table = items }
+    settings = Menu:new{ title = "Friends settings", item_table = items, is_popout = false }
     UIManager:show(settings)
 end
 
