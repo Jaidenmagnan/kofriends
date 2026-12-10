@@ -7,6 +7,9 @@ values ('00000000-0000-4000-8000-0000000000a1', 'kofriends-fixture-a@example.inv
 insert into kofriends.enrollment (code)
 values ('00000000-0000-4000-8000-0000000000a1'), ('00000000-0000-4000-8000-0000000000b2');
 
+insert into kofriends.enrollment (code, expires)
+values ('00000000-0000-4000-8000-0000000000c3', now() - interval '1 minute');
+
 set local role anon;
 do $$
 begin
@@ -62,6 +65,11 @@ begin
 
     perform set_config('request.jwt.claim.sub', c::text, true);
     if exists (select 1 from public.kofriends_feed()) then raise exception 'Unrelated account can see feed'; end if;
+    begin
+        perform public.kofriends_profile('Reader C', c);
+        raise exception 'Expired enrollment code was accepted';
+    exception when insufficient_privilege then null;
+    end;
     begin
         perform public.kofriends_profile('Reader C', a);
         raise exception 'Enrollment code was reused';

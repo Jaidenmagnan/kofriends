@@ -1,0 +1,316 @@
+local API = require("kofriends_api")
+local ConfirmBox = require("ui/widget/confirmbox")
+local DataStorage = require("datastorage")
+local InfoMessage = require("ui/widget/infomessage")
+local MultiInputDialog = require("ui/widget/multiinputdialog")
+local LuaSettings = require("luasettings")
+local Menu = require("ui/widget/menu")
+local NetworkMgr = require("ui/network/manager")
+local SHA = require("ffi/sha2")
+local UIManager = require("ui/uimanager")
+local WidgetContainer = require("ui/widget/container/widgetcontainer")
+
+local Friends = WidgetContainer:extend{ name = "kofriends" }
+local UNAVAILABLE = "Friends is temporarily unavailable. Please try again."
+
+local function notify(text)
+    UIManager:show(InfoMessage:new{ text = text })
+end
+
+local function form(title, fields, submit)
+    local dialog
+    dialog = MultiInputDialog:new{
+        title = title,
+        fields = fields,
+        buttons = {{
+            { text = "Cancel", id = "close", callback = function() UIManager:close(dialog) end },
+            { text = "Continue", callback = function()
+                local values = dialog:getFields()
+                UIManager:close(dialog)
+                submit(unpack(values))
+            end },
+        }},
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+end
+
+function Friends:init()
+    self.settings = LuaSettings:open(DataStorage:getSettingsDir() .. "/kofriends.lua")
+    self.session = self.settings:readSetting("session")
+    self.profile = self.session and self.session.profile
+    self.pending = self.settings:readSetting("pending", {})
+    self.ui.menu:registerToMainMenu(self)
+end
+
+function Friends:save()
+    self.settings:saveSetting("session", self.session)
+    self.settings:saveSetting("pending", self.pending)
+    self.settings:flush()
+end
+
+function Friends:setSession(tokens)
+    self.session = {
+        id = tokens.user.id,
+        access = tokens.access_token,
+        refresh = tokens.refresh_token,
+        profile = self.profile,
+    }
+    self:save()
+end
+
+function Friends:request(path, args)
+    if not self.session then return nil, 401 end
+    local value, status = API.request(path, args, self.session.access)
+    if status ~= 401 then return value, status end
+    local tokens, refresh_status = API.request("/auth/v1/token?grant_type=refresh_token", {
+        refresh_token = self.session.refresh,
+    })
+    if not tokens then
+        if refresh_status == 400 or refresh_status == 401 then
+            self.session = nil
+            self.profile = nil
+            self:save()
+            return nil, 401
+        end
+        return nil, refresh_status
+    end
+    self:setSession(tokens)
+    return API.request(path, args, self.session.access)
+end
+
+function Friends:rpc(name, args)
+    return self:request("/rest/v1/rpc/kofriends_" .. name, args)
+end
+
+function Friends:loadProfile()
+    if not self.profile then
+        self.profile = self:rpc("profile")
+        if self.profile and self.profile.username and self.session then
+            self.session.profile = self.profile
+            self:save()
+        end
+    end
+    return self.profile
+end
+
+function Friends:signIn()
+    form("Sign in to Friends", {
+        { hint = "Email" },
+        { hint = "Password", text_type = "password" },
+    }, function(email, password)
+        local tokens, status = API.request("/auth/v1/token?grant_type=password", {
+            email = email:match("^%s*(.-)%s*$"),
+            password = password,
+        })
+        if not tokens then
+            notify(status == 400 and "Sign-in failed. Check your email and password." or UNAVAILABLE)
+            return
+        end
+        self.profile = nil
+        self.book = nil
+        self:setSession(tokens)
+        local profile = self:loadProfile()
+        if not profile then notify(UNAVAILABLE)
+        elseif not profile.username then self:editUsername()
+        else notify("Signed in as " .. profile.username) end
+    end)
+end
+
+function Friends:signOut()
+    local success, status = self:request("/auth/v1/logout?scope=local")
+    if not success and status ~= 401 then notify(UNAVAILABLE); return end
+    self.session = nil
+    self.profile = nil
+    self.book = nil
+    self:save()
+    notify("Signed out of Friends on this device.")
+end
+
+function Friends:editUsername()
+    local profile = self:loadProfile()
+    if not profile then notify(UNAVAILABLE); return end
+    local fields = {{ hint = "Username", text = profile.username }}
+    if not profile.username then fields[2] = { hint = "Enrollment code" } end
+    form("Friends username", fields, function(username, code)
+        local value, status = self:rpc("profile", {
+            p_username = username,
+            p_enrollment = code and code:match("^%s*(.-)%s*$"),
+        })
+        if not value then
+            notify((status == 400 or status == 403)
+                and "Enter a valid username and enrollment code." or UNAVAILABLE)
+            return
+        end
+        self.profile = value
+        self.session.profile = value
+        self:save()
+        notify("Username saved.")
+    end)
+end
+
+function Friends:showFeed()
+    self:flushPrivacy()
+    local rows = self:rpc("feed")
+    if not rows then notify(UNAVAILABLE); return end
+    if #rows == 0 then notify("No friends yet. Create or accept a friend invitation."); return end
+    local items = {}
+    for _, row in ipairs(rows) do
+        local status = type(row.title) == "string"
+            and string.format("%s (%d%%)", row.title, row.progress) or "No shared status"
+        items[#items + 1] = { text = row.username .. " · " .. status, friend = row }
+    end
+    local menu = Menu:new{ title = "Friends", item_table = items }
+    menu.onMenuChoice = function(_, item)
+        UIManager:show(ConfirmBox:new{
+            text = "Remove " .. item.friend.username .. " from Friends?",
+            ok_callback = function()
+                local removed = self:rpc("remove", { p_friend = item.friend.id })
+                if not removed then notify(UNAVAILABLE); return end
+                UIManager:close(menu)
+                self:showFeed()
+            end,
+        })
+    end
+    UIManager:show(menu)
+end
+
+function Friends:createInvitation()
+    local code = self:rpc("invite")
+    if not code then notify("Set your Friends username first, or try again when online."); return end
+    notify("Friend invitation (expires in 24 hours):\n" .. code)
+end
+
+function Friends:acceptInvitation()
+    form("Accept a friend invitation", {{ hint = "Invitation code" }}, function(code)
+        local accepted, status = self:rpc("accept", { p_code = code:match("^%s*(.-)%s*$") })
+        if accepted then notify("Friend added.")
+        elseif status == 200 or status == 400 then notify("This invitation is invalid, expired, or already used.")
+        else notify(UNAVAILABLE) end
+    end)
+end
+
+function Friends:bookKey()
+    local profile = self:loadProfile()
+    if not profile or not profile.book_secret or not self.ui.document then return end
+    if self.book then return self.book end
+    local file = io.open(self.ui.document.file, "rb")
+    if not file then return end
+    local digest = SHA.sha256()
+    while true do
+        local chunk, err = file:read(65536)
+        if not chunk then
+            file:close()
+            if err then return end
+            break
+        end
+        digest(chunk)
+    end
+    self.book = SHA.hmac(SHA.sha256, profile.book_secret, digest())
+    return self.book
+end
+
+function Friends:flushPrivacy()
+    if not self.session then return false end
+    local account = self.session.id
+    local queue = self.pending[account]
+    while queue and queue[1] do
+        if not self:rpc("privacy", queue[1]) then return false end
+        table.remove(queue, 1)
+        self:save()
+    end
+    return true
+end
+
+function Friends:withdraw(args)
+    local id = self.session.id
+    self.pending[id] = self.pending[id] or {}
+    table.insert(self.pending[id], args)
+    self:save()
+    if not NetworkMgr:isConnected() or not self:flushPrivacy() then
+        notify("Privacy change pending. This device will apply it when it reconnects.")
+    else
+        notify("Friends privacy updated.")
+    end
+end
+
+function Friends:setSharing(shared)
+    local book = self:bookKey()
+    if not book then notify("Open a book and set up your Friends profile first."); return end
+    local args = { p_book = book, p_shared = shared }
+    if not shared then self:withdraw(args); return end
+    if not self:flushPrivacy() or not self:rpc("privacy", args) then notify(UNAVAILABLE); return end
+    self:publish()
+    notify("This book can now be shared with your friends.")
+end
+
+function Friends:publish()
+    if not self.session or not self.ui.document or not NetworkMgr:isConnected() then return end
+    if not self:flushPrivacy() then return end
+    local book = self:bookKey()
+    if not book then return end
+    local preference = self:rpc("book", { p_book = book })
+    if type(preference) ~= "table" or preference.paused then return end
+    local args = { p_revision = preference.revision }
+    if preference.shared then
+        local reader = self.ui.document.info.has_pages and self.ui.paging or self.ui.rolling
+        local progress = reader and reader:getLastPercent()
+        local props = self.ui.doc_props
+        local title = props and (props.title or props.display_title)
+        if type(progress) ~= "number" or type(title) ~= "string" or title == "" then return end
+        args.p_book = book
+        args.p_title = title
+        args.p_progress = math.max(0, math.min(100, math.floor(progress * 100 + 0.5)))
+    end
+    self:rpc("publish", args)
+end
+
+function Friends:onReaderReady()
+    if self.session then self:publish() end
+end
+
+function Friends:onPageUpdate()
+    if not self.session then return end
+    local now = os.time()
+    if not self.last_update or now - self.last_update >= 120 then
+        self.last_update = now
+        self:publish()
+    end
+end
+
+function Friends:onNetworkConnected()
+    if self.ui.document then self:publish() else self:flushPrivacy() end
+end
+
+function Friends:onCloseDocument()
+    self:publish()
+    self.book = nil
+end
+
+function Friends:addToMainMenu(menu)
+    local function signedIn() return self.session ~= nil end
+    local function bookOpen() return signedIn() and self.ui.document ~= nil end
+    menu.kofriends = {
+        text = "Friends",
+        sorting_hint = "tools",
+        sub_item_table = {
+            { text = "View friends / refresh", enabled_func = signedIn, callback = function() self:showFeed() end },
+            { text = "Create friend invitation", enabled_func = signedIn, callback = function() self:createInvitation() end },
+            { text = "Accept friend invitation", enabled_func = signedIn, callback = function() self:acceptInvitation() end },
+            { text = "Set username / enroll", enabled_func = signedIn, callback = function() self:editUsername() end },
+            { text = "Share this book", enabled_func = bookOpen, callback = function() self:setSharing(true) end },
+            { text = "Make this book private", enabled_func = bookOpen, callback = function() self:setSharing(false) end },
+            { text = "Pause all sharing", enabled_func = signedIn, callback = function() self:withdraw{ p_paused = true } end },
+            { text = "Resume sharing", enabled_func = signedIn, callback = function()
+                if self:flushPrivacy() and self:rpc("privacy", { p_paused = false }) then
+                    notify("Sharing resumed. Progress will update when you read a shared book.")
+                else notify(UNAVAILABLE) end
+            end },
+            { text = "Sign in", enabled_func = function() return not signedIn() end,
+                callback = function() self:signIn() end },
+            { text = "Sign out", enabled_func = signedIn, callback = function() self:signOut() end },
+        },
+    }
+end
+
+return Friends
