@@ -110,10 +110,7 @@ function Friends:signIn()
         self.profile = nil
         self.book = nil
         self:setSession(tokens)
-        local profile = self:loadProfile()
-        if not profile then notify(UNAVAILABLE)
-        elseif not profile.username then self:editUsername()
-        else notify("Signed in as " .. profile.username) end
+        self:open()
     end)
 end
 
@@ -125,9 +122,10 @@ function Friends:signOut()
     self.book = nil
     self:save()
     notify("Signed out of Friends on this device.")
+    return true
 end
 
-function Friends:editUsername()
+function Friends:editUsername(onSaved)
     local profile = self:loadProfile()
     if not profile then notify(UNAVAILABLE); return end
     local fields = {{ hint = "Username", text = profile.username }}
@@ -145,30 +143,53 @@ function Friends:editUsername()
         self.profile = value
         self.session.profile = value
         self:save()
-        notify("Username saved.")
+        if onSaved then onSaved() else notify("Username saved.") end
     end)
 end
 
-function Friends:showFeed()
+function Friends:open()
+    if not self.session then self:signIn(); return end
+    local profile = self:loadProfile()
+    if profile and not profile.username then
+        self:editUsername(function() self:showFeed() end)
+    else
+        self:showFeed()
+    end
+end
+
+function Friends:showFeed(menu)
     self:flushPrivacy()
     local rows = self:rpc("feed")
-    if not rows then notify(UNAVAILABLE); return end
-    if #rows == 0 then notify("No friends yet. Create or accept a friend invitation."); return end
     local items = {}
-    for _, row in ipairs(rows) do
+    for _, row in ipairs(rows or {}) do
         local status = type(row.title) == "string"
             and string.format("%s (%d%%)", row.title, row.progress) or "No shared status"
         items[#items + 1] = { text = row.username .. " · " .. status, friend = row }
     end
-    local menu = Menu:new{ title = "Friends", item_table = items }
+    if #items == 0 then
+        items[1] = {
+            text = rows and "No friends yet. Open Settings to add a friend." or UNAVAILABLE,
+            select_enabled = false,
+        }
+    end
+    if menu then
+        menu:switchItemTable("Friends", items)
+        return
+    end
+    menu = Menu:new{
+        title = "Friends",
+        item_table = items,
+        items_max_lines = 2,
+        title_bar_left_icon = "appbar.settings",
+        onLeftButtonTap = function() self:showSettings(menu) end,
+    }
     menu.onMenuChoice = function(_, item)
         UIManager:show(ConfirmBox:new{
             text = "Remove " .. item.friend.username .. " from Friends?",
             ok_callback = function()
                 local removed = self:rpc("remove", { p_friend = item.friend.id })
                 if not removed then notify(UNAVAILABLE); return end
-                UIManager:close(menu)
-                self:showFeed()
+                self:showFeed(menu)
             end,
         })
     end
@@ -181,10 +202,10 @@ function Friends:createInvitation()
     notify("Friend invitation (expires in 24 hours):\n" .. code)
 end
 
-function Friends:acceptInvitation()
+function Friends:acceptInvitation(onAccepted)
     form("Accept a friend invitation", {{ hint = "Invitation code" }}, function(code)
         local accepted, status = self:rpc("accept", { p_code = code:match("^%s*(.-)%s*$") })
-        if accepted then notify("Friend added.")
+        if accepted then onAccepted()
         elseif status == 200 or status == 400 then notify("This invitation is invalid, expired, or already used.")
         else notify(UNAVAILABLE) end
     end)
@@ -287,29 +308,55 @@ function Friends:onCloseDocument()
     self.book = nil
 end
 
+function Friends:showSettings(feed)
+    local settings
+    local function close()
+        UIManager:close(settings)
+    end
+    local function refresh()
+        close()
+        self:showFeed(feed)
+    end
+    local function bookOpen() return self.ui.document ~= nil end
+    local items = {
+        { text = "Refresh friends", callback = refresh },
+    }
+    if self.session then
+        items[#items + 1] = { text = "Create friend invitation", callback = function() self:createInvitation() end }
+        items[#items + 1] = { text = "Accept friend invitation", callback = function() self:acceptInvitation(refresh) end }
+        items[#items + 1] = { text = "Change username", callback = function() self:editUsername(refresh) end }
+        items[#items + 1] = { text = "Share this book", select_enabled_func = bookOpen,
+            callback = function() self:setSharing(true) end }
+        items[#items + 1] = { text = "Make this book private", select_enabled_func = bookOpen,
+            callback = function() self:setSharing(false) end }
+        items[#items + 1] = { text = "Pause all sharing", callback = function() self:withdraw{ p_paused = true } end }
+        items[#items + 1] = { text = "Resume sharing", callback = function()
+            if self:flushPrivacy() and self:rpc("privacy", { p_paused = false }) then
+                notify("Sharing resumed. Progress will update when you read a shared book.")
+            else notify(UNAVAILABLE) end
+        end }
+        items[#items + 1] = { text = "Sign out", callback = function()
+            if self:signOut() then
+                close()
+                UIManager:close(feed)
+            end
+        end }
+    else
+        items[#items + 1] = { text = "Sign in", callback = function()
+            close()
+            UIManager:close(feed)
+            self:signIn()
+        end }
+    end
+    settings = Menu:new{ title = "Friends settings", item_table = items }
+    UIManager:show(settings)
+end
+
 function Friends:addToMainMenu(menu)
-    local function signedIn() return self.session ~= nil end
-    local function bookOpen() return signedIn() and self.ui.document ~= nil end
     menu.kofriends = {
         text = "Friends",
         sorting_hint = "tools",
-        sub_item_table = {
-            { text = "View friends / refresh", enabled_func = signedIn, callback = function() self:showFeed() end },
-            { text = "Create friend invitation", enabled_func = signedIn, callback = function() self:createInvitation() end },
-            { text = "Accept friend invitation", enabled_func = signedIn, callback = function() self:acceptInvitation() end },
-            { text = "Set username / enroll", enabled_func = signedIn, callback = function() self:editUsername() end },
-            { text = "Share this book", enabled_func = bookOpen, callback = function() self:setSharing(true) end },
-            { text = "Make this book private", enabled_func = bookOpen, callback = function() self:setSharing(false) end },
-            { text = "Pause all sharing", enabled_func = signedIn, callback = function() self:withdraw{ p_paused = true } end },
-            { text = "Resume sharing", enabled_func = signedIn, callback = function()
-                if self:flushPrivacy() and self:rpc("privacy", { p_paused = false }) then
-                    notify("Sharing resumed. Progress will update when you read a shared book.")
-                else notify(UNAVAILABLE) end
-            end },
-            { text = "Sign in", enabled_func = function() return not signedIn() end,
-                callback = function() self:signIn() end },
-            { text = "Sign out", enabled_func = signedIn, callback = function() self:signOut() end },
-        },
+        callback = function() self:open() end,
     }
 end
 

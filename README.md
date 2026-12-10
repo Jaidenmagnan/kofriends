@@ -6,7 +6,7 @@ A KOReader plugin for sharing your current book and reading percentage with acce
 
 Copy the whole `kofriends.koplugin` folder into KOReader's `plugins` folder and restart KOReader. For a Linux AppImage installation, the user plugin directory is typically `~/.config/koreader/plugins/`. The plugin uses this project's hosted Supabase URL and publishable key.
 
-Open KOReader's top **Tools** menu and choose **Friends → Sign in**.
+Open KOReader's top **Tools** menu and choose **Friends**. Signed-in readers go straight to the list. Use the gear icon to open **Friends settings**.
 
 ## Prepare test accounts
 
@@ -22,14 +22,14 @@ The project owner provisions accounts. In your dedicated Supabase test project:
    returning code;
    ```
 
-4. Sign in on two separate emulator profiles with the two test users. On each account's first sign-in, enter a username and its enrollment code. The **Set username / enroll** menu item can reopen this form. The same account uses the same email and password on other devices and only enrolls once.
+4. Sign in on two separate emulator profiles with the two test users. On each account's first sign-in, enter a username and its enrollment code. Reopen **Friends** to retry enrollment if you dismiss the form. The same account uses the same email and password on other devices and only enrolls once.
 
 On Linux, launch separate desktop profiles by setting a different `XDG_CONFIG_HOME` for each KOReader AppImage process. For example, use `XDG_CONFIG_HOME="$PWD/emulator-a" ./koreader.AppImage` and repeat with `emulator-b`. Each profile loads plugins from its own `koreader/plugins` directory under that config path.
 
 ## Try the Friends flow
 
-1. In account A, choose **Create friend invitation**. In account B, choose **Accept friend invitation** and enter the code.
-2. Open a book as account A and select **Share this book**. Refresh **View friends / refresh** on account B. It should show A's username, book title, and percentage.
+1. In **Friends settings** on account A, choose **Create friend invitation**. In **Friends settings** on account B, choose **Accept friend invitation** and enter the code.
+2. Open a book as account A and select **Friends settings → Share this book**. Open **Friends** on account B, or select **Refresh friends** in its settings if the list is already open. It should show A's username, book title, and percentage.
 3. Rename account A and refresh B. The same friend entry should show the new name.
 4. Make the book private or pause all sharing on A. Refresh B and look for **No shared status**. If A was offline, the plugin displays a pending message and applies the privacy change when it reconnects.
 5. Sign into account A from another device or emulator profile. The same friend entry should reflect progress from either reader. Use identical copies of the book to test shared per-book settings.
